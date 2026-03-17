@@ -8,9 +8,16 @@ const DECORATION_LEVELS = ["Basic", "Advance", "Premium"];
 const FLAVORS = ["Vanilla", "Chocolate", "Pineapple", "Red Velvet", "Coffee", "Strawberry"];
 
 function App() {
+  const generateOrderId = () => {
+    const now = new Date();
+    const dateStr = now.toISOString().split('T')[0].replace(/-/g, '');
+    const timeStr = now.toTimeString().split(' ')[0].replace(/:/g, '');
+    return `ORD-${dateStr}-${timeStr}`;
+  };
+
   const [order, setOrder] = useState({
     customer: '',
-    orderId: 'ORD-1001',
+    orderId: generateOrderId(),
     date: new Date().toISOString().split('T')[0],
     cakeType: CAKE_TYPES[0],
     decorationLevel: DECORATION_LEVELS[0],

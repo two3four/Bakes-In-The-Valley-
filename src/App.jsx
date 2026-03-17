@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 import './index.css';
 
 const CAKE_TYPES = ["Fresh Cream", "Butter Cream", "Fondant"];
@@ -8,6 +9,46 @@ const DECORATION_LEVELS = ["Basic", "Advance", "Premium"];
 const FLAVORS = ["Vanilla", "Chocolate", "Pineapple", "Red Velvet", "Coffee", "Strawberry"];
 
 function App() {
+  const [bankInfo, setBankInfo] = useState([]);
+  const [logoBase64, setLogoBase64] = useState(null);
+
+  useEffect(() => {
+    // Load Excel info.xlsx
+    fetch('/info.xlsx')
+      .then(res => res.arrayBuffer())
+      .then(ab => {
+        const wb = XLSX.read(ab, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const data = XLSX.utils.sheet_to_json(ws);
+        
+        let banks = [];
+        data.forEach(row => {
+          const keys = Object.keys(row);
+          const bankKey = keys.find(k => k.toLowerCase().includes('bank'));
+          const acctKey = keys.find(k => k.toLowerCase().includes('account'));
+          if (bankKey && acctKey && row[bankKey] && row[acctKey]) {
+            banks.push({ bank: row[bankKey], account: row[acctKey] });
+          }
+        });
+        setBankInfo(banks);
+      })
+      .catch(err => console.error("Error loading info.xlsx:", err));
+
+    // Load logo as base64 for jsPDF
+    const toDataURL = url => fetch(url)
+      .then(res => res.blob())
+      .then(blob => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      }));
+
+    toDataURL('/logo.png')
+      .then(dataUrl => setLogoBase64(dataUrl))
+      .catch(err => console.error("Error loading logo:", err));
+  }, []);
+
   const generateOrderId = () => {
     const now = new Date();
     const dateStr = now.toISOString().split('T')[0].replace(/-/g, '');
@@ -31,31 +72,37 @@ function App() {
     const subtotal = order.weight * order.pricePerLb;
     
     // Header
+    if (logoBase64) {
+      try {
+        doc.addImage(logoBase64, 'PNG', 105 - 25, 5, 50, 25);
+      } catch(e) { console.error("Logo error", e); }
+    }
+    
     doc.setFont("helvetica", "bold");
     doc.setFontSize(22);
     doc.setTextColor(111, 80, 63); // #6f503f
-    doc.text("BAKES IN THE VALLEY", 105, 20, { align: "center" });
+    doc.text("BAKES IN THE VALLEY", 105, 35, { align: "center" });
     
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
     doc.setTextColor(156, 127, 111); // #9c7f6f
-    doc.text("Because every day deserves a treat", 105, 26, { align: "center" });
+    doc.text("Because every day deserves a treat", 105, 41, { align: "center" });
     
     // Line separator
     doc.setDrawColor(232, 223, 216); // #e8dfd8
-    doc.line(20, 32, 190, 32);
+    doc.line(20, 47, 190, 47);
     
     // Meta Info
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(11);
-    doc.text(`Customer Name: ${order.customer}`, 20, 45);
-    doc.text(`Order ID: ${order.orderId}`, 20, 52);
-    doc.text(`Date: ${order.date}`, 20, 59);
+    doc.text(`Customer Name: ${order.customer}`, 20, 60);
+    doc.text(`Order ID: ${order.orderId}`, 20, 67);
+    doc.text(`Date: ${order.date}`, 20, 74);
     
     // Table
     const desc = `${order.cakeType} - ${order.decorationLevel} - ${order.flavor} (${order.weight} lb)`;
     autoTable(doc, {
-      startY: 70,
+      startY: 85,
       head: [['Description', 'Qty', 'Unit Price (PKR)', 'Amount (PKR)']],
       body: [
         [desc, '1', subtotal.toLocaleString(), subtotal.toLocaleString()]
@@ -65,7 +112,7 @@ function App() {
       styles: { cellPadding: 5 }
     });
     
-    const finalY = doc.lastAutoTable.finalY || 100;
+    let finalY = doc.lastAutoTable.finalY || 115;
     
     // Total calculation
     doc.setFont("helvetica", "bold");
@@ -73,6 +120,38 @@ function App() {
     
     doc.setDrawColor(232, 223, 216);
     doc.line(20, finalY + 15, 190, finalY + 15);
+    
+    finalY += 25;
+    
+    // Payment Instructions
+    if (bankInfo && bankInfo.length > 0) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.text("Payment Instructions", 20, finalY);
+      
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      let lineY = finalY + 6;
+      bankInfo.forEach(b => {
+        doc.text(`${b.bank}: `, 20, lineY);
+        doc.setFont("helvetica", "bold");
+        doc.text(b.account, 20 + doc.getTextWidth(`${b.bank}: `), lineY);
+        doc.setFont("helvetica", "normal");
+        lineY += 6;
+      });
+      
+      doc.text(`Please reference `, 20, lineY + 2);
+      doc.setFont("helvetica", "bold");
+      doc.text(order.orderId, 20 + doc.getTextWidth(`Please reference `), lineY + 2);
+      doc.setFont("helvetica", "normal");
+      doc.text(` in your transfer.`, 20 + doc.getTextWidth(`Please reference ` + order.orderId), lineY + 2);
+      
+      finalY = lineY + 20;
+    }
+    
+    doc.setFontSize(10);
+    doc.setTextColor(156, 127, 111);
+    doc.text("Because every day deserves a treat", 105, finalY, { align: "center" });
     
     // Save PDF
     doc.save(`Invoice_${order.orderId}.pdf`);
